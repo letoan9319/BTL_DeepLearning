@@ -15,11 +15,11 @@ python -m venv .venv
 
 Riêng lệnh `python scripts/download_data.py` chỉ cần thư viện chuẩn. Script tải sáu tệp UTF-8 vào `data/raw/iwslt15/` và kiểm tra SHA-256 mỗi lần chạy. Bộ dữ liệu do Stanford NLP công bố; script dùng bản sao cố định có cùng checksum. Dữ liệu thô và thư mục kết quả `artifacts/` được giữ trên máy. [Nguồn Stanford](https://nlp.stanford.edu/projects/nmt/) · [Bản sao](https://github.com/stefan-it/nmt-en-vi/tree/93193ddf269449c98495e3455b2bb261b4851234/data)
 
-| Tập | Tệp Anh/Việt | Cặp gốc | Cặp dùng sau lọc dòng trống |
-|---|---|---:|---:|
-| Train | train.en / train.vi | 133.317 | 133.166 |
-| Validation | tst2012.en / tst2012.vi | 1.553 | 1.553 |
-| Test | tst2013.en / tst2013.vi | 1.268 | 1.268 |
+| Tập | Tệp Anh/Việt | Cặp gốc | Cặp dùng sau lọc dòng trống | Cặp dùng sau lọc trùng |
+|---|---|---:|---:|---:|
+| Train | train.en / train.vi | 133.317 | 133.166 | 131.984 |
+| Validation | tst2012.en / tst2012.vi | 1.553 | 1.553 | 1.553 |
+| Test | tst2013.en / tst2013.vi | 1.268 | 1.268 | 1.268 |
 
 ## Notebook
 
@@ -44,7 +44,7 @@ foreach ($kind in 'bpe','unigram','word') {
 }
 ```
 
-Mỗi lượt dùng chung bộ tách token (`scripts/tv3_data.py`) và cùng dữ liệu 133.166 cặp train với thành viên 3, lưu cấu hình, log TensorBoard, checkpoint tốt nhất và bản đồ attention của ba câu validation (`tst2012-1`, `tst2012-2`, `tst2012-7`) trong `artifacts/lstm/<kind>/`, đồng thời xuất các tệp JSONL `lstm-<kind>-<decoder>-seed42.jsonl` vào `artifacts/predictions/`.
+Mỗi lượt dùng chung bộ tách token (`scripts/tv3_data.py`) và cùng 131.984 cặp train sau lọc trùng (`clean_train_records()`) với thành viên 3, lưu cấu hình, log TensorBoard, checkpoint tốt nhất và bản đồ attention của ba câu validation (`tst2012-1`, `tst2012-2`, `tst2012-7`) trong `artifacts/lstm/<kind>/`, đồng thời xuất các tệp JSONL `lstm-<kind>-<decoder>-seed42.jsonl` vào `artifacts/predictions/`.
 
 ## Tái tạo phần thành viên 3
 

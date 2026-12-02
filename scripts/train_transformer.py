@@ -13,7 +13,8 @@ import torch
 from torch.nn import functional as F
 from torch.utils.tensorboard import SummaryWriter
 
-from scripts.corpus import ROOT, records
+from scripts.corpus import ROOT, clean_train_records, records
+from scripts.download_data import download
 from scripts.transformer import BOS, Config, Transformer, EOS, PAD, translate_batch
 from scripts.tv3_data import Tokenizer, collate, encode_rows
 
@@ -74,10 +75,11 @@ def load_best(folder, device):
 def fit(kind, folder, device, epochs, batch):
     if (folder / "best.pt").exists():
         raise FileExistsError(f"Existing checkpoint in {folder}. Use --export-only or another --output.")
+    download()
     torch.manual_seed(42)
     torch.set_float32_matmul_precision("high")
     c = Config()
-    train_rows = list(records("train"))
+    train_rows = list(clean_train_records())
     toks = [Tokenizer(folder / "tokenizers", lang, kind, train_rows) for lang in ("en", "vi")]
     train, train_clip = encode_rows(train_rows, toks, c.limit)
     valid, valid_clip = encode_rows(records("validation"), toks, c.limit)
@@ -85,7 +87,7 @@ def fit(kind, folder, device, epochs, batch):
     optimizer = torch.optim.AdamW(model.parameters(), lr=0.0003, fused=device.type == "cuda")
     details = dict(config=asdict(c), kind=kind, seed=42, epochs=epochs, batch=batch,
                    lr=0.0003, optimizer="AdamW", parameters=sum(p.numel() for p in model.parameters()),
-                   train=len(train), validation=len(valid),
+                   train=len(train), validation=len(valid), deduplicated_train=True,
                    clipped_en_vi={"train": train_clip, "validation": valid_clip},
                    vocab_en_vi=[len(tok.vocab) for tok in toks],
                    libraries={pkg: version(pkg) for pkg in ("sentencepiece", "sacrebleu", "underthesea")},
@@ -131,6 +133,7 @@ def attention_example(model, toks, src, ids, row, folder, decoder):
 
 def export(folder, device, kind, predictions):
     from sacrebleu.metrics import BLEU
+    download()
     torch.set_float32_matmul_precision("high")
     model, toks, c = load_best(folder, device)
     for split in ("validation", "test"):

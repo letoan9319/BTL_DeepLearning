@@ -21,3 +21,23 @@ def records(split):
             if split == "train" and (not source or not target):
                 continue
             yield {"id": f"{stem}-{row}", "en": source, "vi": target}
+
+
+def clean_train_records(ids_path=None):
+    """Yield deduplicated train pairs excluding any English sentence present in validation/test."""
+    blocked_en = {r["en"] for r in records("validation")} | {r["en"] for r in records("test")}
+    seen_pairs = set()
+    kept = []
+    for r in records("train"):
+        pair = (r["en"], r["vi"])
+        if pair in seen_pairs or r["en"] in blocked_en:
+            continue
+        seen_pairs.add(pair)
+        kept.append(r)
+    path = Path(ids_path) if ids_path is not None else ROOT / "artifacts" / "train_ids.txt"
+    if path.is_file():
+        expected_ids = [line.strip() for line in path.read_text(encoding="utf8").splitlines() if line.strip()]
+        actual_ids = [r["id"] for r in kept]
+        if actual_ids != expected_ids:
+            raise ValueError(f"Train ID mismatch with {path}: expected {len(expected_ids)}, got {len(actual_ids)}")
+    yield from kept

@@ -14,7 +14,7 @@ import torch
 from torch.nn import functional as F
 from torch.utils.tensorboard import SummaryWriter
 
-from scripts.corpus import ROOT, records
+from scripts.corpus import ROOT, clean_train_records, records
 from scripts.download_data import download
 from scripts.lstm_attention import BOS, Config, EOS, PAD, Seq2SeqLSTM, translate_batch
 from scripts.tv3_data import Tokenizer, collate, encode_rows
@@ -82,7 +82,7 @@ def fit(kind, folder, device, epochs, batch, lr=0.001):
     torch.manual_seed(42)
     torch.set_float32_matmul_precision("high")
     c = Config()
-    train_rows = list(records("train"))
+    train_rows = list(clean_train_records())
     toks = [Tokenizer(folder / "tokenizers", lang, kind, train_rows) for lang in ("en", "vi")]
     train, train_clip = encode_rows(train_rows, toks, c.limit)
     valid, valid_clip = encode_rows(records("validation"), toks, c.limit)
@@ -91,7 +91,7 @@ def fit(kind, folder, device, epochs, batch, lr=0.001):
     details = dict(
         config=asdict(c), kind=kind, seed=42, epochs=epochs, batch=batch,
         lr=lr, optimizer="AdamW", parameters=sum(p.numel() for p in model.parameters()),
-        train=len(train), validation=len(valid),
+        train=len(train), validation=len(valid), deduplicated_train=True,
         clipped_en_vi={"train": train_clip, "validation": valid_clip},
         vocab_en_vi=[len(tok.vocab) for tok in toks],
         libraries={pkg: version(pkg) for pkg in ("sentencepiece", "sacrebleu", "underthesea")},
