@@ -26,11 +26,25 @@ Riêng lệnh `python scripts/download_data.py` chỉ cần thư viện chuẩn.
 | Notebook | Điểm bắt đầu |
 |---|---|
 | [01 · Dữ liệu và tokenizer](notebooks/01_du_lieu_tokenizer.ipynb) | Đếm các split, hàm học BPE/Unigram và tách từ tiếng Việt |
-| [02 · LSTM attention](notebooks/02_lstm_attention.ipynb) | Luong attention và kiểm tra mask nguồn |
+| [02 · LSTM attention](notebooks/02_lstm_attention.ipynb) | Kiểm tra mô hình, train trên máy, xuất dự đoán và vẽ Luong attention |
 | [03 · Transformer](notebooks/03_transformer.ipynb) | Kiểm tra mô hình, train trên máy, xuất dự đoán và thử dịch từ checkpoint |
 | [04 · Fine-tune EnViT5](notebooks/04_finetune_envit5.ipynb) | Mở trên Colab GPU, chạy từ đầu và lưu checkpoint cùng bản dịch trên Drive |
 | [04b · EnViT5 LoRA r=32](notebooks/04b_envit5_lora_r32.ipynb) | Chạy trên Colab GPU, lưu adapter vào `artifacts/envit5-lora-r32/best/` và xuất JSONL cho notebook 05 |
 | [05 · Đánh giá](notebooks/05_danh_gia.ipynb) | Tính corpus BLEU từ JSONL đã dịch và vẽ attention |
+
+## Tái tạo phần thành viên 2
+
+Phương pháp LSTM + Luong attention, bộ giải mã chung (`scripts/decoding.py`) và cách đọc bản đồ attention nằm trong [phần báo cáo của thành viên 2](docs/thanh-vien-2.md).
+
+```powershell
+python -m scripts.check_lstm
+foreach ($kind in 'bpe','unigram','word') {
+    python -m scripts.train_lstm --kind $kind --epochs 1 --batch 32
+    if ($LASTEXITCODE -ne 0) { break }
+}
+```
+
+Mỗi lượt dùng chung bộ tách token (`scripts/tv3_data.py`) và cùng dữ liệu 133.166 cặp train với thành viên 3, lưu cấu hình, log TensorBoard, checkpoint tốt nhất và bản đồ attention của ba câu validation (`tst2012-1`, `tst2012-2`, `tst2012-7`) trong `artifacts/lstm/<kind>/`, đồng thời xuất các tệp JSONL `lstm-<kind>-<decoder>-seed42.jsonl` vào `artifacts/predictions/`.
 
 ## Tái tạo phần thành viên 3
 
