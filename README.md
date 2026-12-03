@@ -1,6 +1,6 @@
 # Dịch máy Anh–Việt trên IWSLT 2015
 
-Bài tập lớn môn Học sâu, chủ đề 8. Nhóm so sánh hai mô hình tự cài đặt (LSTM với attention và Transformer nhỏ), dùng EnViT5 fine-tune làm mốc tham chiếu. Xem [kế hoạch và phân công](docs/ke-hoach.md).
+Bài tập lớn môn Học sâu, chủ đề 8. Nhóm so sánh hai mô hình tự cài đặt (LSTM với attention và Transformer nhỏ), dùng mBART-50 fine-tune làm mốc tham chiếu. Xem [kế hoạch và phân công](docs/ke-hoach.md).
 
 ## Chạy trên máy
 
@@ -28,8 +28,8 @@ Riêng lệnh `python scripts/download_data.py` chỉ cần thư viện chuẩn.
 | [01 · Dữ liệu và tokenizer](notebooks/01_du_lieu_tokenizer.ipynb) | Đếm các split, hàm học BPE/Unigram và tách từ tiếng Việt |
 | [02 · LSTM attention](notebooks/02_lstm_attention.ipynb) | Kiểm tra mô hình, train trên máy, xuất dự đoán và vẽ Luong attention |
 | [03 · Transformer](notebooks/03_transformer.ipynb) | Kiểm tra mô hình, train trên máy, xuất dự đoán và thử dịch từ checkpoint |
-| [04 · Fine-tune EnViT5](notebooks/04_finetune_envit5.ipynb) | Mở trên Colab GPU, chạy từ đầu và lưu checkpoint cùng bản dịch trên Drive |
-| [04b · EnViT5 LoRA r=32](notebooks/04b_envit5_lora_r32.ipynb) | Chạy trên Colab GPU, lưu adapter vào `artifacts/envit5-lora-r32/best/` và xuất JSONL cho notebook 05 |
+| [04 · Fine-tune mBART-50](notebooks/04_finetune_mbart50.ipynb) | Mở trên Colab GPU, chạy từ đầu và tải các kết quả cần lưu dưới dạng ZIP |
+| [04b · mBART-50 LoRA r=32](notebooks/04b_mbart50_lora_r32.ipynb) | Chạy trên Colab GPU, so sánh BLEU test trước/sau fine-tune và tải ZIP kết quả cùng adapter |
 | [05 · Đánh giá](notebooks/05_danh_gia.ipynb) | Tính corpus BLEU từ JSONL đã dịch và vẽ attention |
 
 ## Tái tạo phần thành viên 2
@@ -57,11 +57,13 @@ Phương pháp, quy tắc giải mã và cách đọc hình attention nằm tron
 .\.venv\Scripts\python.exe -c "import torch; print(torch.cuda.is_available(), torch.version.cuda)"
 .\.venv\Scripts\python.exe -m scripts.check_transformer
 foreach ($kind in 'bpe','unigram','word') {
-    .\.venv\Scripts\python.exe -m scripts.train_transformer --kind $kind --epochs 1 --batch 32
+    .\.venv\Scripts\python.exe -m scripts.train_transformer --kind $kind --epochs 30 --patience 5 --batch 64 --output artifacts/transformer-e30-p5-dedup
     if ($LASTEXITCODE -ne 0) { break }
 }
 ```
 
-Mỗi lượt học vocab riêng cho hai ngôn ngữ trên train, lưu tokenizer, cấu hình, log TensorBoard, loss và checkpoint có validation loss thấp nhất trong `artifacts/transformer/<kind>/`. Dùng `--train-only` để chỉ train hoặc `--export-only` để nạp lại checkpoint và xuất bản dịch. Tham số `--output` chọn thư mục riêng cho thí nghiệm mới. Hình và ma trận attention dùng ba câu validation `tst2012-1` (câu dài, số), `tst2012-2` (phủ định) và `tst2012-7` (địa danh), tầng decoder cuối và head 1. Mỗi hàng biểu diễn token đích được dự đoán tại bước tương ứng.
+Mỗi lượt dùng chung 131.984 cặp train sau lọc trùng (`clean_train_records()`), học vocab riêng cho hai ngôn ngữ trên train đã lọc, dùng AdamW (`lr=5e-4`), warmup tuyến tính 5% + giảm cosine, label smoothing 0,1 trên train và dừng sớm (`patience=5`, `min_delta=1e-4`), lưu tokenizer, cấu hình, log TensorBoard, loss và checkpoint có validation loss thấp nhất trong `artifacts/transformer-e30-p5-dedup/transformer/<kind>/`. Dùng `--train-only` để chỉ train hoặc `--export-only` để nạp lại checkpoint và xuất bản dịch. Tham số `--output` chọn thư mục riêng cho thí nghiệm mới. Hình và ma trận attention dùng ba câu validation `tst2012-1` (câu dài, số), `tst2012-2` (phủ định) và `tst2012-7` (địa danh), tầng decoder cuối và head 1. Mỗi hàng biểu diễn token đích được dự đoán tại bước tương ứng.
 
-**EnViT5 trên Colab.** Tải notebook 04 lên Colab, chọn GPU và chạy tất cả các ô. Notebook tự tải trực tiếp ba tệp nén IWSLT’15 English–Vietnamese từ bản sao cố định, kiểm tra SHA-256 của sáu tệp ngôn ngữ, tải checkpoint VietAI tại revision ghi trong notebook, fine-tune và xuất kết quả vào `MyDrive/BTL_DeepLearning/artifacts/`. Sao chép hai tệp `predictions/test/envit5-*.jsonl` từ Drive về `artifacts/predictions/test/` của repo. Chạy notebook 05 để tính lại BLEU cho cả Transformer và EnViT5. Bảng so sánh decoder dùng hai bản dịch sinh từ cùng checkpoint và cùng ID test.
+Notebook 03 chấm trực tiếp các bản dịch mới trong `artifacts/transformer-e30-p5-dedup/predictions/test/`. Để chấm riêng thí nghiệm này bằng notebook 05, trỏ ô đọc JSONL tới thư mục đó.
+
+**mBART-50 trên Colab.** Dùng notebook 04b (LoRA r=32) cho mốc tham chiếu mở rộng của đề 8. Notebook 04 (Full) dùng để đối chiếu tốc độ. Chọn GPU L4 và chạy tất cả các ô. Hai bản dùng checkpoint gốc `facebook/mbart-large-50-many-to-many-mmt`, hướng `en_XX → vi_VN`, 5 epoch và cùng 131.984 cặp train sau lọc trùng (`clean_train_records()`). Mỗi notebook tự tải IWSLT’15, so sánh BLEU trước và sau fine-tuning trên toàn bộ 1.268 câu `tst2013` bằng greedy và beam 4, đồng thời xuất các tệp `predictions/test/*.jsonl` tương thích với notebook 05. Ô cuối tải một ZIP chứa notebook, `training_log.json`, `bleu_test.json`, `config.json`, các tệp `.jsonl` (và thư mục adapter `best/` ở notebook 04b). Tải ZIP trước khi kết thúc runtime. Mỗi 500 bước cập nhật trọng số, notebook ghi train loss và validation loss trên toàn bộ `tst2012`. Mỗi epoch đo BLEU beam 4 trên `tst2012` để chọn checkpoint và ghi thời gian train riêng vào log. Khi so tốc độ trên L4, dùng cùng số epoch và so riêng thời gian train với thời gian toàn lượt.

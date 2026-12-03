@@ -23,6 +23,18 @@ def save_json(path, data):
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf8")
 
 
+def build_scheduler(optimizer, total_steps, warmup_steps, min_lr_ratio=0.02):
+    def lr_lambda(step):
+        if step < warmup_steps:
+            return (step + 1) / max(1, warmup_steps)
+        decay_steps = max(1, total_steps - warmup_steps)
+        progress = min(1.0, (step - warmup_steps) / decay_steps)
+        cosine = 0.5 * (1.0 + math.cos(math.pi * progress))
+        return min_lr_ratio + (1.0 - min_lr_ratio) * cosine
+
+    return torch.optim.lr_scheduler.LambdaLR(optimizer, lr_lambda)
+
+
 def batches(pairs, size, shuffle, seed):
     # Shuffle examples, then bucket by length locally to reduce padding.
     indices = list(range(len(pairs)))
@@ -40,9 +52,10 @@ def batches(pairs, size, shuffle, seed):
         yield collate([pairs[i] for i in group])
 
 
-def epoch(model, pairs, device, batch, seed, optimizer=None):
+def epoch(model, pairs, device, batch, seed, optimizer=None, scheduler=None, label_smoothing=0.0, log_every=0):
     model.train(optimizer is not None)
     total, tokens = 0., 0
+    smoothing = label_smoothing if model.training else 0.0
     for idx, (src, tgt) in enumerate(batches(pairs, batch, model.training, seed), 1):
         src, tgt = src.to(device), tgt.to(device)
         labels = tgt[:, 1:].reshape(-1)
@@ -50,15 +63,17 @@ def epoch(model, pairs, device, batch, seed, optimizer=None):
         with torch.set_grad_enabled(model.training), torch.autocast(
                 device.type, dtype=torch.bfloat16, enabled=device.type == "cuda" and torch.cuda.is_bf16_supported()):
             logits, _ = model(src, tgt[:, :-1])
-            loss = F.cross_entropy(logits.flatten(0, 1), labels, ignore_index=PAD)
+            loss = F.cross_entropy(logits.flatten(0, 1), labels, ignore_index=PAD, label_smoothing=smoothing)
         if optimizer is not None:
             optimizer.zero_grad(set_to_none=True)
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.)
             optimizer.step()
+            if scheduler is not None:
+                scheduler.step()
         total += loss.item() * count
         tokens += count
-        if model.training and idx % 100 == 0:
+        if model.training and log_every > 0 and idx % log_every == 0:
             print(f"batch {idx}/{math.ceil(len(pairs)/batch)} loss {total/tokens:.4f}", flush=True)
     return total / tokens
 
@@ -72,42 +87,75 @@ def load_best(folder, device):
     return model.eval(), toks, c
 
 
-def fit(kind, folder, device, epochs, batch):
+def fit(kind, folder, device, epochs=30, batch=64, patience=5, lr=5e-4, warmup_ratio=0.05,
+        label_smoothing=0.1, min_delta=1e-4, dedup=True, log_every=0):
+    if epochs < 1 or patience < 1:
+        raise ValueError("epochs and patience must be positive")
     if (folder / "best.pt").exists():
         raise FileExistsError(f"Existing checkpoint in {folder}. Use --export-only or another --output.")
     download()
+    tokenizer_package = "underthesea" if kind == "word" else "sentencepiece"
+    libraries = {pkg: version(pkg) for pkg in (tokenizer_package, "sacrebleu")}
     torch.manual_seed(42)
     torch.set_float32_matmul_precision("high")
     c = Config()
-    train_rows = list(clean_train_records())
+    train_rows = list(clean_train_records()) if dedup else list(records("train"))
     toks = [Tokenizer(folder / "tokenizers", lang, kind, train_rows) for lang in ("en", "vi")]
     train, train_clip = encode_rows(train_rows, toks, c.limit)
     valid, valid_clip = encode_rows(records("validation"), toks, c.limit)
     model = Transformer(*(len(t.vocab) for t in toks), c).to(device)
-    optimizer = torch.optim.AdamW(model.parameters(), lr=0.0003, fused=device.type == "cuda")
-    details = dict(config=asdict(c), kind=kind, seed=42, epochs=epochs, batch=batch,
-                   lr=0.0003, optimizer="AdamW", parameters=sum(p.numel() for p in model.parameters()),
-                   train=len(train), validation=len(valid), deduplicated_train=True,
+    optimizer = torch.optim.AdamW(
+        model.parameters(), lr=lr, betas=(0.9, 0.98), eps=1e-9, weight_decay=0.01, fused=device.type == "cuda"
+    )
+    steps_per_epoch = math.ceil(len(train) / batch)
+    total_steps = steps_per_epoch * epochs
+    warmup_steps = max(1, int(total_steps * warmup_ratio))
+    scheduler = build_scheduler(optimizer, total_steps, warmup_steps)
+    details = dict(config=asdict(c), kind=kind, seed=42, epochs=epochs, batch=batch, patience=patience,
+                   lr=lr, betas=[0.9, 0.98], eps=1e-9, weight_decay=0.01,
+                   warmup_ratio=warmup_ratio, warmup_steps=warmup_steps, total_steps=total_steps,
+                   scheduler="linear_warmup_cosine", label_smoothing=label_smoothing,
+                   min_delta=min_delta, dedup=dedup, deduplicated_train=dedup,
+                   optimizer="AdamW", parameters=sum(p.numel() for p in model.parameters()),
+                   train=len(train), validation=len(valid),
                    clipped_en_vi={"train": train_clip, "validation": valid_clip},
                    vocab_en_vi=[len(tok.vocab) for tok in toks],
-                   libraries={pkg: version(pkg) for pkg in ("sentencepiece", "sacrebleu", "underthesea")},
-                   pytorch=str(torch.__version__), device=torch.cuda.get_device_name() if device.type=="cuda" else "cpu")
+                   libraries=libraries,
+                   pytorch=str(torch.__version__), device=torch.cuda.get_device_name() if device.type == "cuda" else "cpu")
     save_json(folder / "config.json", details)
     best, history = math.inf, []
+    best_epoch = 0
     with SummaryWriter(str(folder / "tensorboard")) as writer:
         for n in range(1, epochs + 1):
+            if device.type == "cuda":
+                torch.cuda.synchronize()
             start = time.perf_counter()
-            loss = epoch(model, train, device, batch, 42+n, optimizer)
+            loss = epoch(model, train, device, batch, 42 + n, optimizer, scheduler,
+                         label_smoothing=label_smoothing, log_every=log_every)
             val = epoch(model, valid, device, batch, 42)
-            history.append(dict(epoch=n, train_loss=loss, validation_loss=val, seconds=time.perf_counter()-start))
-            print(history[-1], flush=True)
-            for name in ("train_loss", "validation_loss"):
+            if device.type == "cuda":
+                torch.cuda.synchronize()
+            elapsed = time.perf_counter() - start
+            if not math.isfinite(val):
+                raise FloatingPointError(f"Non-finite validation loss at epoch {n}: {val}")
+            current_lr = optimizer.param_groups[0]["lr"]
+            history.append(dict(epoch=n, train_loss=loss, validation_loss=val, lr=current_lr, seconds=elapsed))
+            print(f"[{kind}] epoch {n:02d}/{epochs} | train {loss:.4f} | val {val:.4f} | lr {current_lr:.2e} | {elapsed:.1f}s",
+                  flush=True)
+            for name in ("train_loss", "validation_loss", "lr"):
                 writer.add_scalar(name, history[-1][name], n)
-            if val < best:
+            if val < best - min_delta:
                 best = val
+                best_epoch = n
                 torch.save(dict(config=asdict(c), kind=kind, epoch=n, model=model.state_dict()), folder / "best.tmp")
                 os.replace(folder / "best.tmp", folder / "best.pt")
             save_json(folder / "history.json", history)
+            if n - best_epoch >= patience:
+                print(f"Early stopping at epoch {n}. Best epoch: {best_epoch} (loss {best:.4f}).", flush=True)
+                break
+    save_json(folder / "training_summary.json", dict(
+        epochs_run=n, best_epoch=best_epoch, best_validation_loss=best,
+        stop_reason="patience" if n - best_epoch >= patience else "epoch_limit"))
 
 
 def attention_example(model, toks, src, ids, row, folder, decoder):
@@ -144,6 +192,8 @@ def export(folder, device, kind, predictions):
         for decoder, width in (("greedy", 1), ("beam4", 4)):
             outputs, capped = [], 0
             examples = []
+            if device.type == "cuda":
+                torch.cuda.synchronize()
             start = time.perf_counter()
             batch = 32
             for offset in range(0, len(sources), batch):
@@ -154,6 +204,8 @@ def export(folder, device, kind, predictions):
                 if split == "validation":
                     examples.extend((i, ids) for i, ids in enumerate(decoded, offset)
                                     if rows[i]["id"] in ("tst2012-1", "tst2012-2", "tst2012-7"))
+            if device.type == "cuda":
+                torch.cuda.synchronize()
             elapsed = time.perf_counter() - start
             stem = f"transformer-{kind}-{decoder}-seed42"
             path = destination / (stem + ".jsonl")
@@ -161,7 +213,7 @@ def export(folder, device, kind, predictions):
                 for row, pred in zip(rows, outputs, strict=True):
                     print(json.dumps(dict(id=row["id"], prediction=pred), ensure_ascii=False), file=stream)
             os.replace(path.with_suffix(".tmp"), path)
-            metric = BLEU(tokenize="13a", lowercase=False)
+            metric = BLEU(tokenize="13a", lowercase=False, force=True)
             bleu = metric.corpus_score(outputs, [[r["vi"] for r in rows]]).score
             save_json(folder / f"{split}-{decoder}.json", dict(bleu=bleu, signature=str(metric.get_signature()),
                       checkpoint="best.pt", count=len(rows), capped=capped, capped_fraction=capped/len(rows),
@@ -177,8 +229,13 @@ def export(folder, device, kind, predictions):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--kind", choices=("word", "bpe", "unigram"), required=True)
-    parser.add_argument("--epochs", type=int, default=1)
-    parser.add_argument("--batch", type=int, default=32)
+    parser.add_argument("--epochs", type=int, default=30)
+    parser.add_argument("--patience", type=int, default=5)
+    parser.add_argument("--batch", type=int, default=64)
+    parser.add_argument("--lr", type=float, default=5e-4)
+    parser.add_argument("--warmup-ratio", type=float, default=0.05)
+    parser.add_argument("--label-smoothing", type=float, default=0.1)
+    parser.add_argument("--no-dedup", action="store_true")
     parser.add_argument("--output", type=Path, default=ROOT/"artifacts")
     parser.add_argument("--export-only", action="store_true")
     parser.add_argument("--train-only", action="store_true")
@@ -186,6 +243,17 @@ if __name__ == "__main__":
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     run = args.output / "transformer" / args.kind
     if not args.export_only:
-        fit(args.kind, run, device, args.epochs, args.batch)
+        fit(
+            args.kind,
+            run,
+            device,
+            args.epochs,
+            args.batch,
+            patience=args.patience,
+            lr=args.lr,
+            warmup_ratio=args.warmup_ratio,
+            label_smoothing=args.label_smoothing,
+            dedup=not args.no_dedup,
+        )
     if not args.train_only:
         export(run, device, args.kind, args.output / "predictions")

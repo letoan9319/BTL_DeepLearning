@@ -83,6 +83,18 @@ class Transformer(nn.Module):
         pos[:, 0::2] = angles.sin()
         pos[:, 1::2] = angles[:, :c.width // 2].cos()
         self.register_buffer("position", pos)
+        self._reset_parameters(c.width)
+
+    def _reset_parameters(self, width):
+        for module in self.modules():
+            if isinstance(module, nn.Linear):
+                nn.init.xavier_uniform_(module.weight)
+                if module.bias is not None:
+                    nn.init.zeros_(module.bias)
+        for emb in (self.source, self.target):
+            nn.init.normal_(emb.weight, mean=0.0, std=width ** -0.5)
+            with torch.no_grad():
+                emb.weight[PAD].zero_()
 
     def embed(self, ids, embedding):
         return self.dropout(embedding(ids) * math.sqrt(embedding.embedding_dim)
