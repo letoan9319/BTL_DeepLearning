@@ -32,6 +32,13 @@ Riêng lệnh `python scripts/download_data.py` chỉ cần thư viện chuẩn.
 | [04b · mBART-50 LoRA r=32](notebooks/04b_mbart50_lora_r32.ipynb) | Chạy trên Colab GPU, so sánh BLEU test trước/sau fine-tune và tải ZIP kết quả cùng adapter |
 | [05 · Đánh giá](notebooks/05_danh_gia.ipynb) | Tính corpus BLEU từ JSONL đã dịch và vẽ attention |
 
+## Tái tạo phần thành viên 1
+
+Quy trình kiểm tra dữ liệu, chuẩn hóa, lọc trùng, xây dựng ba bộ tokenizer và chấm điểm SacreBLEU nằm trong [phần báo cáo của thành viên 1](docs/thanh-vien-1.md).
+
+1. Mở [01 · Dữ liệu và tokenizer](notebooks/01_du_lieu_tokenizer.ipynb) bằng kernel `.venv` và chạy toàn bộ các ô để tạo `artifacts/train_ids.txt` (`131.984` ID train sạch) cùng các tệp tokenizer (`word`, `bpe`, `unigram`) và `handover_examples.json` trong `artifacts/tokenizers/`.
+2. Sau khi các mô hình xuất đủ tệp dự đoán `.jsonl` vào `artifacts/predictions/test/`, mở [05 · Đánh giá](notebooks/05_danh_gia.ipynb) để kiểm tra đủ `1.268` ID của `tst2013`, tính corpus SacreBLEU (`tokenize="13a"`, phân biệt hoa thường) và vẽ bản đồ attention.
+
 ## Tái tạo phần thành viên 2
 
 Phương pháp LSTM + Luong attention, bộ giải mã chung (`scripts/decoding.py`) và cách đọc bản đồ attention nằm trong [phần báo cáo của thành viên 2](docs/thanh-vien-2.md).
