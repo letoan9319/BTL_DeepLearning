@@ -28,8 +28,7 @@ Riêng lệnh `python scripts/download_data.py` chỉ cần thư viện chuẩn.
 | [01 · Dữ liệu và tokenizer](notebooks/01_du_lieu_tokenizer.ipynb) | Đếm các split, hàm học BPE/Unigram và tách từ tiếng Việt |
 | [02 · LSTM attention](notebooks/02_lstm_attention.ipynb) | Kiểm tra mô hình, train trên máy, xuất dự đoán và vẽ Luong attention |
 | [03 · Transformer](notebooks/03_transformer.ipynb) | Kiểm tra mô hình, train trên máy, xuất dự đoán và thử dịch từ checkpoint |
-| [04 · Fine-tune mBART-50](notebooks/04_finetune_mbart50.ipynb) | Mở trên Colab GPU, chạy từ đầu và tải các kết quả cần lưu dưới dạng ZIP |
-| [04b · mBART-50 LoRA r=32](notebooks/04b_mbart50_lora_r32.ipynb) | Chạy trên Colab GPU, so sánh BLEU test trước/sau fine-tune và tải ZIP kết quả cùng adapter |
+| [04 · mBART-50 LoRA r=32](notebooks/04_mbart50_lora_r32.ipynb) | Chạy trên Colab GPU, so sánh BLEU test trước/sau fine-tune và tải ZIP kết quả cùng adapter |
 | [05 · Đánh giá](notebooks/05_danh_gia.ipynb) | Tính corpus BLEU từ JSONL đã dịch và vẽ attention |
 
 ## Tái tạo phần thành viên 1
@@ -46,12 +45,12 @@ Phương pháp LSTM + Luong attention, bộ giải mã chung (`scripts/decoding.
 ```powershell
 python -m scripts.check_lstm
 foreach ($kind in 'bpe','unigram','word') {
-    python -m scripts.train_lstm --kind $kind --epochs 1 --batch 32
+    python -m scripts.train_lstm --kind $kind --epochs 30 --patience 5 --batch 64 --output artifacts/lstm-e30-p5-dedup
     if ($LASTEXITCODE -ne 0) { break }
 }
 ```
 
-Mỗi lượt dùng chung bộ tách token (`scripts/tv3_data.py`) và cùng 131.984 cặp train sau lọc trùng (`clean_train_records()`) với thành viên 3, lưu cấu hình, log TensorBoard, checkpoint tốt nhất và bản đồ attention của ba câu validation (`tst2012-1`, `tst2012-2`, `tst2012-7`) trong `artifacts/lstm/<kind>/`, đồng thời xuất các tệp JSONL `lstm-<kind>-<decoder>-seed42.jsonl` vào `artifacts/predictions/`.
+Mỗi lượt dùng chung bộ tách token (`scripts/tv3_data.py`) và cùng 131.984 cặp train sau lọc trùng (`clean_train_records()`) với thành viên 3, dùng AdamW (`lr=1e-3`), warmup tuyến tính 5% + giảm cosine, label smoothing 0,1 trên train và dừng sớm (`patience=5`, `min_delta=1e-4`), lưu cấu hình, log TensorBoard, checkpoint tốt nhất và bản đồ attention của ba câu validation (`tst2012-1`, `tst2012-2`, `tst2012-7`) trong `artifacts/lstm-e30-p5-dedup/lstm/<kind>/`, đồng thời xuất các tệp JSONL `lstm-<kind>-<decoder>-seed42.jsonl` vào `artifacts/lstm-e30-p5-dedup/predictions/`. Notebook 02 chấm trực tiếp các bản dịch này.
 
 ## Tái tạo phần thành viên 3
 

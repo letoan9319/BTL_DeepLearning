@@ -42,7 +42,15 @@ def _check_shared_decoder_with_transformer(src, tgt, toks):
 
 def check():
     torch.manual_seed(42)
+    previous_threads = torch.get_num_threads()
     torch.set_num_threads(2)
+    try:
+        return _run_checks()
+    finally:
+        torch.set_num_threads(previous_threads)
+
+
+def _run_checks():
 
     states = torch.randn(2, 4, 64)
     valid = torch.tensor([[True, True, True, False], [True] * 4])
