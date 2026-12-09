@@ -1,0 +1,88 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[final]{acl}
+\usepackage{fontspec}
+\IfFontExistsTF{Times New Roman}{\setmainfont{Times New Roman}}{\setmainfont{TeX Gyre Termes}}
+\usepackage{polyglossia}
+\setdefaultlanguage{vietnamese}
+\usepackage{booktabs,graphicx,amsmath,tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\title{Dịch máy Anh–Việt trên IWSLT’15\\So sánh LSTM-attention, Transformer và mBART-50}
+\author{Trần Tiến Đạt \\ 24022288 \And Trần Anh Tuấn \\ 24022484 \And Lê Toàn \\ 24022466}
+\begin{document}
+\maketitle
+\begin{abstract}
+Bài toán dịch từ tiếng Anh sang tiếng Việt đòi hỏi mô hình vừa liên kết các thành phần của câu nguồn, vừa chọn cách diễn đạt tự nhiên ở câu đích. Chúng tôi xây dựng hai hệ dịch encoder–decoder dùng LSTM với attention Luong và Transformer nhỏ, rồi đối chiếu với mBART-50 tinh chỉnh bằng LoRA. Sau khi loại câu rỗng, cặp trùng và câu nguồn xuất hiện ở tập đánh giá, tập huấn luyện còn 131.984 cặp. Trên 1.268 câu kiểm thử, Transformer dùng tokenizer Unigram đạt 29,21 BLEU với beam rộng bốn, cao hơn 3,01 điểm so với tokenizer mức từ. Chênh lệch giữa Unigram và BPE là 0,23 điểm, với khoảng tin cậy bootstrap 95\% từ −0,25 đến 0,76. mBART-50 đạt 34,68 BLEU trước tinh chỉnh và 35,28 sau tinh chỉnh với cùng cách giải mã; khi giải mã greedy, điểm giảm nhẹ. LSTM–BPE đạt 26,52 BLEU với beam 4 sau 30 epoch. Transformer đạt điểm cao hơn với cả ba tokenizer ở cùng chế độ giải mã. Qua một ví dụ phủ định, chúng tôi cho thấy mô hình có thể dịch đúng các từ chính nhưng vẫn thay đổi sắc thái thời gian của cả câu.
+\end{abstract}
+\section{Giới thiệu}
+Trong câu \textit{This is not a finished story}, hai cách dịch ``câu chuyện này chưa kết thúc'' và ``đây không phải là một câu chuyện hoàn chỉnh'' đều nhận ra phủ định, nhưng chỉ cách thứ nhất gợi rõ sự việc còn tiếp diễn. Ví dụ này đặt ra hai câu hỏi cho thí nghiệm: mô hình dịch chính xác đến đâu trên toàn tập, và bản đồ attention giải thích được phần nào của một lựa chọn dịch cụ thể?
+
+Chúng tôi dùng cùng các cặp Anh–Việt cho hai kiến trúc tự cài, so sánh ba cách tách token trên từng kiến trúc và hai cách giải mã trên từng checkpoint. Một thí nghiệm trước/sau tinh chỉnh mBART cung cấp mốc tham chiếu cho hệ đã học dịch đa ngữ. Điểm số được chấm ở mức corpus; phân tích từng câu đối chiếu bản dịch với tham chiếu và trọng số attention.
+\section{Nghiên cứu liên quan}
+\citet{luong2015} dùng attention để decoder hồi quy lấy thông tin từ các vị trí nguồn ở từng bước dịch. Transformer thay phép tính tuần tự theo thời gian bằng self-attention có mã hóa vị trí, đồng thời dùng cross-attention để đọc câu nguồn \citep{vaswani2017}. Trong cả hai kiến trúc, cách biến văn bản thành token tác động trực tiếp đến số bước giải mã và khả năng biểu diễn từ hiếm. SentencePiece hỗ trợ cả BPE và Unigram, nhờ đó hai thuật toán có thể dùng cùng quy trình học từ vựng \citep{kudo2018}.
+
+mBART-50 đã được huấn luyện dịch đa ngữ \citep{tang2020}. LoRA học phần hiệu chỉnh hạng thấp cho ma trận trọng số \citep{hu2022}. Vì vậy, thí nghiệm mBART đo mức cải thiện khi tinh chỉnh thêm một hệ dịch có sẵn. Để so sánh giữa các lượt chạy, chúng tôi cố định quy trình tính corpus BLEU theo khuyến nghị của \citet{post2018}.
+\section{Phương pháp}
+\begin{figure}[t]
+\centering
+\resizebox{\columnwidth}{!}{\begin{tikzpicture}[node distance=4mm,box/.style={draw,rounded corners=1.5pt,align=center,font=\small,inner sep=4pt},arr/.style={-{Latex[length=1.7mm]},thick}]
+\node (src) {Token câu tiếng Anh};
+\node[box,below left=5mm and -4mm of src] (a) {Encoder LSTM\\2 tầng};
+\node[box,below right=5mm and -4mm of src] (b) {Encoder Transformer\\3 tầng, 4 head};
+\node[box,below=of a] (c) {Decoder LSTM\\+ attention Luong};
+\node[box,below=of b] (d) {Decoder có mặt nạ\\+ cross-attention};
+\node[below=25mm of src,yshift=-15mm] (out) {Xác suất token tiếng Việt kế tiếp};
+\draw[arr] (src)--(a);\draw[arr] (src)--(b);
+\draw[arr] (a)--(c);\draw[arr] (b)--(d);
+\draw[arr] (c)--(out);\draw[arr] (d)--(out);
+\end{tikzpicture}}
+\caption{Hai đường dịch tự cài. Cả hai decoder nhận tiền tố tiếng Việt; khi suy luận, tiền tố gồm các token đã sinh.}
+\end{figure}
+\paragraph{Seq2seq LSTM.} Encoder và decoder đều có hai tầng LSTM, chiều embedding và chiều ẩn bằng 256, dropout 0,2. Encoder chỉ cập nhật trạng thái ở các token hợp lệ. Decoder khởi tạo bằng trạng thái cuối của encoder. Với trạng thái decoder $s_t$ và trạng thái nguồn $h_i$, mô hình tính $a_{ti}=\mathrm{softmax}_i(s_t^\top h_i)$ trên những vị trí khác PAD. Vector ngữ cảnh $c_t=\sum_i a_{ti}h_i$ được ghép với $s_t$, qua phép chiếu và $\tanh$ trước lớp dự đoán từ. Ma trận $a$ cho bản đồ attention theo từng token sinh.
+\paragraph{Transformer.} Encoder và decoder đều có ba tầng. Biểu diễn token 256 chiều được cộng mã vị trí hình sin. Mỗi tầng có bốn head, mạng truyền thẳng 1.024 chiều ẩn, kết nối dư, chuẩn hóa lớp và dropout 0,1. Mặt nạ nhân quả chặn việc nhìn token tương lai trong decoder. Cross-attention lấy query từ decoder, key và value từ encoder. Nhóm viết mã ghép hai kiến trúc, phép attention, mặt nạ và giải mã; các phép tensor, lớp LSTM, lớp tuyến tính và tự động vi phân dùng PyTorch.
+\paragraph{Học và giải mã.} Khi train, mỗi mô hình nhận tiền tố tham chiếu và tối thiểu hóa cross-entropy của token kế tiếp, bỏ qua PAD. Cả hai dùng label smoothing 0,1 khi train và tính validation loss với nhãn gốc. Greedy chọn token có xác suất lớn nhất ở mỗi bước ($k=1$). Beam search giữ tối đa $k=4$ tiền tố và xếp hạng bản dịch hoàn thành bằng tổng log-xác suất chia cho $L^\alpha$, với $\alpha=1{,}0$ và $L$ là số token đã sinh, kể cả EOS. Giới hạn giải mã là 128 bước sinh. Câu được kết thúc bằng EOS nếu mô hình sinh token này trước giới hạn.
+\paragraph{Mốc mBART.} Chúng tôi nạp checkpoint \href{https://huggingface.co/facebook/mbart-large-50-many-to-many-mmt}{mBART-50 MMT} bằng Transformers và gắn adapter bằng PEFT. Encoder nhận mã nguồn \texttt{en\_XX}. Decoder bắt đầu từ EOS và được ép sinh mã đích \texttt{vi\_VN} ở bước đầu. Khi chấm test, đầu vào giới hạn 128 token và đầu ra giới hạn 128 token mới. Hai chế độ dùng $k=1$ và $k=4$, batch suy luận 16, hệ số chuẩn hóa độ dài $1{,}0$ cho beam. LoRA gắn vào \texttt{q\_proj} và \texttt{v\_proj}, dùng hạng $r=32$, $\alpha_{\mathrm{LoRA}}=64$ (hệ số tỷ lệ $\alpha_{\mathrm{LoRA}}/r=2$) và dropout 0,05. Trong tổng số 615.598.080 tham số, 4.718.592 tham số adapter được cập nhật (0,77\%) và 610.879.488 tham số gốc được đóng băng (99,23\%).
+\section{Thiết lập thực nghiệm}
+\paragraph{Dữ liệu.} Bản IWSLT’15 Anh–Việt của Stanford có 133.317 cặp train theo dòng. Nhóm kiểm tra SHA-256, ghép hai ngôn ngữ theo số dòng, giải mã thực thể HTML, chuẩn hóa Unicode NFC và khoảng trắng. Bỏ 151 cặp rỗng, rồi giữ một bản của mỗi cặp và bỏ các dòng có vế tiếng Anh trùng validation hoặc test. Kết quả là 131.984 cặp train. Tập \texttt{tst2012} có 1.553 cặp để chọn checkpoint; \texttt{tst2013} có 1.268 cặp để chấm cuối.\footnote{\url{https://nlp.stanford.edu/projects/nmt/}}
+\paragraph{Token hóa.} Với các mô hình tự cài, từ vựng tối đa 8.000 mục mỗi ngôn ngữ, học trên train. Hai biến thể dưới từ dùng SentencePiece với BPE và Unigram. Biến thể mức từ tách tiếng Anh theo khoảng trắng, tiếng Việt bằng Underthesea. Giới hạn 128 token mỗi phía bao gồm ký hiệu đầu/cuối câu. mBART sử dụng tokenizer đi kèm checkpoint.
+\paragraph{Huấn luyện.} Hai kiến trúc tự cài dùng seed 42, batch 64 và AdamW với weight decay 0,01. Learning rate đỉnh là $10^{-3}$ cho LSTM và $5\times10^{-4}$ cho Transformer. Cả hai warmup 5\% rồi giảm cosine về 2\% mức đỉnh, chạy tối đa 30 epoch và dừng sớm nếu validation loss không cải thiện đủ $10^{-4}$ trong năm epoch. LSTM có 8,39 triệu tham số và chạy trên RTX 4050 Laptop. Các lượt mức từ, BPE và Unigram đều chạy 30 epoch, chọn checkpoint ở epoch 28, 29 và 29. Thời gian tương ứng là 42,7, 66,0 và 94,3 phút. Lượt Unigram có một khoảng tạm nghỉ của máy. Transformer có 11,68 triệu tham số và chạy trên RTX 3060 Laptop. Ba lượt chạy lần lượt 21, 29 và 30 epoch, chọn epoch 16, 24 và 26, với thời gian 33,8, 48,3 và 52,5 phút.
+\paragraph{Tinh chỉnh và đánh giá.} mBART–LoRA chạy năm epoch trên NVIDIA L4, batch hiệu dụng 32, AdamW với learning rate $10^{-4}$, warmup 5\%, lịch giảm tuyến tính. Tổng thời gian Trainer là 126,7 phút, gồm đánh giá trong quá trình huấn luyện. Checkpoint có BLEU beam 4 cao nhất trên validation thuộc epoch 3 (30,33; trước train 29,74). Notebook 05 tổng hợp 14 cấu hình giải mã, kiểm tra 1.268 ID theo đúng thứ tự và chấm corpus SacreBLEU 2.6.0 với một tham chiếu, phân biệt hoa thường, tokenizer 13a và smoothing exp. Điểm LSTM lấy từ đầu ra notebook đã lưu. Điểm Transformer và mBART sau tinh chỉnh được đối chiếu thêm với các tệp dự đoán cục bộ. Hai điểm mBART gốc lấy từ báo cáo Colab.
+\begin{figure*}[t]
+\centering\includegraphics[width=0.91\textwidth]{attention.png}
+\caption{Attention của LSTM–BPE ở checkpoint epoch 29 (trái) và Transformer–BPE ở checkpoint epoch 24 (phải, tầng 3, head 1). Cả hai dùng beam 4 trên câu \texttt{tst2012-2}. Mỗi hàng là một bước sinh tiếng Việt. Độ đậm biểu diễn trọng số tương đối trong từng hình.}
+\label{fig:attention}
+\end{figure*}
+\section{Kết quả và phân tích}
+\begin{table}[t]
+\centering\small
+\begin{tabular}{lrrr}\toprule
+Hệ dịch & Greedy & Beam 4 & $\Delta$ \\ \midrule
+LSTM–mức từ (30) & 23,29 & 24,59 & +1,30 \\
+LSTM–BPE (30) & 24,52 & 26,52 & +2,00 \\
+LSTM–Unigram (30) & 24,61 & 26,22 & +1,61 \\ \midrule
+Trf.–mức từ (21) & 25,40 & 26,20 & +0,80 \\
+Trf.–BPE (29) & 27,82 & 28,98 & +1,16 \\
+Trf.–Unigram (30) & 28,20 & 29,21 & +1,01 \\ \midrule
+mBART-50 gốc & 34,39 & 34,68 & +0,30 \\
+mBART-50 + LoRA (5) & 34,19 & \textbf{35,28} & +1,08 \\ \bottomrule
+\end{tabular}
+\caption{Corpus BLEU trên toàn bộ \texttt{tst2013}. Trf. là Transformer tự cài. Số trong ngoặc là số epoch đã chạy. $\Delta$ là mức tăng khi dùng beam 4, lấy từ số liệu đã chấm của từng lượt.}
+\label{tab:results}
+\end{table}
+\paragraph{So sánh hai kiến trúc tự cài.} LSTM–BPE đạt 26,52 BLEU với beam 4, cao nhất trong ba cấu hình LSTM. Transformer–Unigram đạt 29,21, cao hơn 2,69 điểm so với cấu hình LSTM tốt nhất. Khi đối chiếu cùng tokenizer và beam 4, Transformer cao hơn 1,61 điểm ở mức từ, 2,46 điểm ở BPE và 2,99 điểm ở Unigram. Hai hệ cùng dữ liệu, seed, batch và giới hạn số epoch, nhưng khác kích thước mô hình, learning rate và số epoch thực chạy.
+\paragraph{Ảnh hưởng của tokenizer.} Với beam 4, BPE cao hơn mức từ 1,93 BLEU ở LSTM, còn Unigram cao hơn mức từ 3,01 BLEU ở Transformer. Tokenizer đạt điểm cao nhất thay đổi theo kiến trúc. Trên validation, tokenizer mức từ tạo token ngoài từ vựng ở 4,27\% vị trí tiếng Anh và 3,18\% vị trí tiếng Việt; BPE và Unigram đều gần 0\% ở độ chính xác báo cáo. Tách dưới từ giúp biểu diễn các thành tố hiếm nhưng làm chuỗi dài hơn. Trên validation, độ dài tiếng Việt trung bình tăng từ 19,94 token/câu ở mức từ lên 24,57 với BPE và 26,03 với Unigram.
+\paragraph{Độ ổn định của thứ hạng.} Chúng tôi lấy mẫu lại có hoàn lại 1.268 chỉ số câu, giữ nguyên cặp dự đoán giữa các hệ và tính lại corpus BLEU, lặp 2.000 lần với seed 42. Với beam 4, khoảng percentile 95\% cho Unigram trừ BPE là $[-0{,}25;\,0{,}76]$; cho Unigram trừ mức từ là $[2{,}39;\,3{,}61]$. Dữ liệu ủng hộ lợi thế của tách dưới từ so với mức từ rõ hơn thứ hạng giữa hai thuật toán dưới từ. Các khoảng này chỉ phản ánh biến thiên khi lấy lại mẫu câu test.
+\paragraph{Đánh đổi của beam search.} Beam 4 cải thiện cả sáu cấu hình tự cài. Mức tăng ở LSTM là 1,30–2,00 BLEU, so với 0,80–1,16 ở Transformer. Trên Transformer–Unigram, beam 4 tăng 1,01 BLEU và giảm thông lượng từ 99,5 xuống 67,6 câu/giây trên cùng GPU, batch suy luận 32. Với mBART, tác động của tinh chỉnh phụ thuộc cách giải mã. LoRA tăng 0,59 BLEU với beam 4 nhưng giảm 0,19 với greedy. Vì vậy, chỉ báo cáo một decoder sẽ bỏ sót một phần kết quả.
+\paragraph{Hai trường hợp dịch.} Ở \texttt{tst2013-106}, Transformer–Unigram beam 4 dịch ``But most people don’t agree'' thành ``Nhưng hầu hết mọi người không đồng ý'', trùng tham chiếu sau khi trình bày lại dấu câu. Ngược lại, ở \texttt{tst2012-2}, Transformer–BPE dịch ``This is not a finished story'' thành ``Đây không phải là một câu chuyện hoàn chỉnh''. LSTM–BPE sau 30 epoch cũng sinh cùng bản dịch. Attention Luong đặt khoảng 0,89 lên “not” ở bước sinh “không”, còn ở bước sinh “câu” trọng số lên “story” khoảng 0,96. Tham chiếu ``Câu chuyện này chưa kết thúc'' diễn đạt hàm ý tiếp diễn rõ hơn. Ở hình bên phải (Hình~\ref{fig:attention}), token ``hoàn'' đặt khoảng 0,90 trọng số lên ``finished'', còn ``câu'' đặt khoảng 0,77 lên ``story''. Liên kết từ vựng rõ vẫn có thể đi kèm một khác biệt về nghĩa ở cấp câu.
+
+\paragraph{Phân loại lỗi trên tập validation.} Đối chiếu các bản dịch trên toàn bộ 1.553 câu \texttt{tst2012} cho thấy năm dạng lỗi chính. (1) \textit{Từ ngoài từ vựng (OOV):} Với giới hạn 8.000 mục, \texttt{LSTM–mức từ} (beam 4) xuất hiện \texttt{<unk>} ở 751 câu (48,4\%, ví dụ \texttt{tst2012-3}: \textit{jigsaw} $\rightarrow$ \texttt{<unk>}), giải thích trực tiếp khoảng cách 1,9–3,0 BLEU so với tách dưới từ. (2) \textit{Lặp cụm và rơi ý ở câu dài:} Ở \texttt{tst2012-1} (~86 từ), \texttt{LSTM–BPE} greedy lặp cụm (``của những sự kết nối của những sự kết nối''); beam 4 khử được lặp nhưng làm rơi địa danh cuối \textit{San Francisco}, trong khi \texttt{LSTM–Unigram} (beam 4) vẫn giữ được cụm này. (3) \textit{Tên riêng và từ hiếm:} Ở \texttt{tst2012-7}, mô hình mức từ sinh ba token \texttt{<unk>} cho \textit{communists} và \textit{Saigon}; \texttt{BPE} và \texttt{Unigram} căn chỉnh đúng vị trí nguồn nhưng vẫn ghép lệch tên riêng thành \textit{Sauditon} và \textit{Saonon}. (4) \textit{Hai mặt của beam search:} Trên \texttt{LSTM–BPE}, beam 4 sửa đúng cấu trúc lồng ở \texttt{tst2012-902} (\textit{Cats were watching other cats watch this video}, BLEU câu tăng từ 40,3 lên 100,0) và khôi phục định ngữ ``thực sự'' ở \texttt{tst2012-1288} (19,9 $\rightarrow$ 54,1), nhưng đôi khi lược mất định ngữ như \textit{abundant} ở \texttt{tst2012-481} (60,0 $\rightarrow$ 20,4). (5) \textit{Giới hạn của BLEU một tham chiếu:} Ở \texttt{tst2012-762}, bản dịch ``Và đó là những gì tôi cảm thấy .'' đồng nghĩa với tham chiếu ``Và đó là điều tôi cảm thấy .'' nhưng chỉ đạt 43,2 BLEU câu.
+
+\section{Kết luận}
+Trên \texttt{tst2013}, beam 4 tăng BLEU ở cả LSTM và Transformer với cả ba tokenizer. Trong các mô hình tự cài, kết quả cao nhất lần lượt là 26,52 cho LSTM–BPE và 29,21 cho Transformer–Unigram. mBART–LoRA đạt 35,28 BLEU với beam 4, tăng 0,59 so với checkpoint gốc ở cùng chế độ giải mã. Các thí nghiệm tiếp theo có thể kiểm tra độ ổn định qua nhiều seed và bổ sung tập test ngoài miền TED.
+\section*{Hạn chế}
+LSTM chạy 30 epoch, còn Transformer chạy 21 đến 30 epoch theo tiêu chí dừng. Hai hệ khác learning rate, dropout, số tham số và GPU. Các khác biệt này giới hạn cách quy chênh lệch BLEU cho kiến trúc và cách so thời gian tuyệt đối. BLEU đánh giá độ trùng n-gram với một tham chiếu; một bản dịch đúng nghĩa có thể dùng từ khác. Tham chiếu Stanford đã tách dấu câu, nên việc đối chiếu với tài liệu khác đòi hỏi kiểm tra cả cách tiền xử lý. Tất cả các lượt chỉ dùng một seed. Attention của một head minh họa cách mô hình phân bố trọng số cho một ví dụ; cần nhiều câu và nhiều head để đánh giá một xu hướng.
+
+mBART đã học dịch Anh–Việt trên IWSLT’15 trong ML50; nhóm tác giả dùng \texttt{tst2013} làm validation và \texttt{tst2015} làm test.\footnote{\url{https://github.com/facebookresearch/fairseq/blob/main/examples/multilingual/data_scripts/download_iwslt_and_extract.sh}} Vì vậy, điểm mBART ở đây thể hiện khả năng dịch trên corpus quen thuộc. So sánh với mô hình tự huấn luyện đồng thời chịu ảnh hưởng của dữ liệu trước đó và số tham số.
+\section*{Đóng góp và sử dụng AI}
+\textbf{Trần Tiến Đạt (TV1)} phụ trách dữ liệu, ba tokenizer và công cụ chấm BLEU. \textbf{Trần Anh Tuấn (TV2)} phụ trách LSTM–Luong, giải mã và trực quan hóa attention của LSTM. \textbf{Lê Toàn (TV3)} phụ trách Transformer, so sánh tokenizer và tinh chỉnh mBART. Công cụ AI hỗ trợ rà soát và chỉnh mã notebook, đối chiếu tệp dự đoán với log, kiểm tra kết quả, dựng hình và soạn bản thảo báo cáo.
+\bibliography{references}
+\end{document}

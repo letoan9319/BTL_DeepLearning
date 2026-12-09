@@ -8,3 +8,4 @@ accelerate>=1,<2
 datasets>=3,<5
 matplotlib>=3.8,<4
 tensorboard>=2.16,<3
+peft>=0.13,<1
