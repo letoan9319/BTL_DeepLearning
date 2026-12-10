@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dịch Anh–Việt</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<main>
+<h1>Dịch Anh – Việt</h1>
+<form>
+<div class="panels">
+<section class="panel"><div class="label"><label for="source">Tiếng Anh</label><small>EN</small></div>
+<textarea id="source" lang="en" maxlength="1000" placeholder="Nhập câu tiếng Anh…" spellcheck="false">This is not a finished story .</textarea>
+<footer><span id="count"></span><button type="button" id="clear">Xóa</button></footer></section>
+<section class="panel result"><div class="label"><b>Tiếng Việt</b><small>VI</small></div>
+<div id="output" aria-live="polite"></div><footer><span>Bản dịch</span></footer></section></div>
+<div class="actions"><span class="model">Transformer <i>/</i> BPE <i>/</i> Beam 4</span><button id="submit">Dịch văn bản</button></div>
+<div id="status" role="status"></div></form>
+<details open><summary><h2>Bản đồ attention</h2><span id="toggle">Thu gọn</span></summary>
+<div class="chart"><div class="caption"><span id="layer">Trọng số theo cặp token Anh–Việt</span><select id="head" aria-label="Chọn attention head" hidden></select><div class="legend">0 <span></span> 1</div></div>
+<div class="scroll" tabindex="0" aria-label="Ma trận attention"><table id="matrix"></table></div></div></details>
+</main>
+<script src="app.js"></script>
+</html>
+

@@ -74,3 +74,9 @@ Mỗi lượt dùng chung 131.984 cặp train sau lọc trùng (`clean_train_rec
 Notebook 03 chấm trực tiếp các bản dịch mới trong `artifacts/transformer-e30-p5-dedup/predictions/test/`. Để chấm riêng thí nghiệm này bằng notebook 05, trỏ ô đọc JSONL tới thư mục đó.
 
 **mBART-50 trên Colab.** Dùng [04 · mBART-50 LoRA r=32](notebooks/04_mbart50_lora_r32.ipynb) cho mốc tham chiếu mở rộng của đề 8. Chọn GPU L4 và chạy tất cả các ô. Notebook dùng checkpoint gốc `facebook/mbart-large-50-many-to-many-mmt`, hướng `en_XX → vi_VN`, 5 epoch, LoRA hạng `r=32` (`alpha=64`, gắn vào `q_proj` và `v_proj`) trên cùng 131.984 cặp train sau lọc trùng (`clean_train_records()`). Notebook tự tải IWSLT’15, so sánh BLEU trước và sau fine-tuning trên toàn bộ 1.268 câu `tst2013` bằng greedy và beam 4, đồng thời xuất các tệp `predictions/test/*.jsonl` tương thích với notebook 05. Ô cuối tải một ZIP chứa notebook, `training_log.json`, `bleu_test.json`, `config.json`, các tệp `.jsonl` và thư mục adapter `best/`. Tải ZIP trước khi kết thúc runtime. Mỗi 500 bước cập nhật trọng số, notebook ghi train loss và validation loss trên toàn bộ `tst2012`. Mỗi epoch đo BLEU beam 4 trên `tst2012` để chọn checkpoint (tốt nhất ở epoch 3) và ghi thời gian train riêng vào log.
+
+## Giao diện demo dịch Anh–Việt
+
+Từ thư mục gốc, chạy `python -m scripts.demo` trong môi trường đã cài `requirements.txt`, sau đó mở [giao diện demo](http://127.0.0.1:8765). Demo dùng `best.pt` và thư mục `tokenizers` của lượt huấn luyện `artifacts/transformer-e30-p5-dedup/transformer/bpe`. Có thể dùng `--checkpoint <thư-mục-run>` để chọn một checkpoint Transformer BPE khác.
+
+Nhập câu tiếng Anh rồi chọn **Dịch văn bản** hoặc nhấn Ctrl+Enter. Bản đồ hiển thị cross-attention của tầng decoder cuối trên chuỗi token sinh bằng Beam 4. Chọn Head 1 hoặc một head khác để xem trọng số tương ứng. Di chuột lên một ô để xem trọng số.
